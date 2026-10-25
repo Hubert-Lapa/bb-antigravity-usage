@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeQuotaWindows, type QuotaSummary } from "./quota-normalization.js";
+import { normalizeQuotaWindows, quotaSummarySchema, type QuotaSummary } from "./quota-normalization.js";
 import { hostUsageState } from "./usage-host-contract.js";
 
 const summary: QuotaSummary = { groups: [{ displayName: "Claude and GPT models", buckets: [
@@ -15,7 +15,7 @@ describe("quota windows", () => {
     expect(state.windows.map(w => [w.kind, w.label, w.model])).toEqual([
       ["five-hour", "Claude & GPT · 5 h", "Claude & GPT"], ["weekly", "Claude & GPT · 7 dni", "Claude & GPT"],
     ]);
-    expect(state.windows.map(w => w.id)).toEqual(["summary:0:3p-5h", "summary:0:3p-weekly"]);
+    expect(state.windows.map(w => w.id)).toEqual(["summary:3p-5h", "summary:3p-weekly"]);
   });
   it("adds model quota as explicitly custom minimum remaining, not an invented time window", () => {
     const windows = normalizeQuotaWindows(summary, { models: {
@@ -41,6 +41,30 @@ describe("quota windows", () => {
     const windows = normalizeQuotaWindows(four, { models: { "gemini-a": { quotaInfo: { remainingFraction: 0 } } } });
     expect(windows).toHaveLength(4);
     expect(windows.filter(w => w.model === "Gemini").map(w => w.kind)).toEqual(["five-hour", "weekly"]);
+  });
+  it("accepts nested summary/remaining envelopes without dropping Gemini buckets", () => {
+    const payload = quotaSummarySchema.parse({ quotaSummary: { groups: [{ displayName: "Gemini Models", buckets: [
+      { bucketId: "gemini-5h", window: "session", remaining: { remainingFraction: .75, resetTime: "2026-10-25T10:00:00Z" } },
+      { bucketId: "gemini-weekly", window: "7d", remaining: { remainingFraction: .5, resetTime: "2026-10-26T10:00:00Z" } },
+      { bucketId: "disabled", window: "5h", disabled: true, remainingFraction: 0 },
+    ] }] } });
+    const windows = normalizeQuotaWindows(payload, {});
+    expect(windows.map(window => [window.kind, window.usedPercent, window.resetsAt])).toEqual([
+      ["five-hour", 25, "2026-10-25T10:00:00Z"], ["weekly", 50, "2026-10-26T10:00:00Z"],
+    ]);
+  });
+  it("rejects malformed nested summaries rather than treating them as empty flat summaries", () => {
+    expect(quotaSummarySchema.safeParse({ quotaSummary: { groups: "malformed" } }).success).toBe(false);
+  });
+  it("keeps bucket identities stable when Google changes group order", () => {
+    const groups = [...summary.groups!, { displayName: "Gemini", buckets: [{ bucketId: "gemini-weekly", window: "weekly", remainingFraction: .5 }] }];
+    const a = normalizeQuotaWindows({ groups }, {});
+    const b = normalizeQuotaWindows({ groups: [...groups].reverse() }, {});
+    expect(a.map(window => window.id)).toEqual(b.map(window => window.id));
+  });
+  it("respects explicit cadence over conflicting labels", () => {
+    const windows = normalizeQuotaWindows({ groups: [{ buckets: [{ bucketId: "old-weekly", displayName: "Weekly limit", window: "unrecognized", remainingFraction: .5 }] }] }, {});
+    expect(windows[0]!.kind).toBe("custom");
   });
   it("never converts absent measurements or unknown windows into zero-usage weekly quotas", () => {
     const windows = normalizeQuotaWindows({ groups: [{ buckets: [{ remainingFraction: undefined }, { remainingFraction: .8, window: "unknown" }] }] }, {});

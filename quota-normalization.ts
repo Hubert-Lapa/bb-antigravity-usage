@@ -2,11 +2,16 @@ import { z } from "zod";
 
 const quotaBucket = z.object({
   bucketId: z.string().optional(), displayName: z.string().optional(), window: z.string().optional(),
-  remainingFraction: z.number().optional(), resetTime: z.string().optional(),
+  remainingFraction: z.number().optional(), resetTime: z.string().optional(), disabled: z.boolean().optional(),
+  remaining: z.object({ remainingFraction: z.number().optional(), resetTime: z.string().optional() }).optional(),
 });
-export const quotaSummarySchema = z.object({ groups: z.array(z.object({
+const summaryPayload = z.object({ groups: z.array(z.object({
   displayName: z.string().optional(), buckets: z.array(quotaBucket).max(200).optional(),
 })).max(100).optional() });
+export const quotaSummarySchema = z.preprocess(value => {
+  if (value && typeof value === "object" && "quotaSummary" in value) return value.quotaSummary;
+  return value;
+}, summaryPayload);
 export const availableModelsSchema = z.object({ models: z.record(z.string(), z.object({
   displayName: z.string().optional(), quotaInfo: quotaBucket.optional(),
 })).optional() });
@@ -19,9 +24,15 @@ export interface QuotaWindow {
 function percent(remaining: number) { return Math.max(0, Math.min(100, Math.round((1 - remaining) * 100))); }
 function family(name: string) { return /gemini/i.test(name) ? "Gemini" : /claude|gpt/i.test(name) ? "Claude & GPT" : name.trim() || "Antigravity"; }
 function kindOf(bucket: z.infer<typeof quotaBucket>): QuotaWindow["kind"] {
-  if (bucket.window === "5h" || bucket.bucketId?.endsWith("-5h") || /five.hour|5\s*h/i.test(bucket.displayName ?? "")) return "five-hour";
-  if (bucket.window === "weekly" || bucket.bucketId?.endsWith("-weekly") || /weekly|7\s*d/i.test(bucket.displayName ?? "")) return "weekly";
-  if (bucket.window === "daily") return "daily";
+  const cadence = bucket.window?.trim().toLowerCase();
+  if (cadence) {
+    if (["5h", "session", "five-hour"].includes(cadence)) return "five-hour";
+    if (["weekly", "7d"].includes(cadence)) return "weekly";
+    if (cadence === "daily") return "daily";
+    return "custom";
+  }
+  if (bucket.bucketId?.endsWith("-5h") || /five.hour|5\s*h/i.test(bucket.displayName ?? "")) return "five-hour";
+  if (bucket.bucketId?.endsWith("-weekly") || /weekly|7\s*d/i.test(bucket.displayName ?? "")) return "weekly";
   return "custom";
 }
 export function normalizeQuotaWindows(summary: QuotaSummary, models: AvailableModels): QuotaWindow[] {
@@ -30,18 +41,19 @@ export function normalizeQuotaWindows(summary: QuotaSummary, models: AvailableMo
     const model = family(group.displayName ?? "");
     for (const [bucketIndex, bucket] of (group.buckets ?? []).entries()) {
       // Missing quota is unknown, not 100% remaining.
-      if (typeof bucket.remainingFraction !== "number" || !Number.isFinite(bucket.remainingFraction)) continue;
+      const remaining = bucket.remaining?.remainingFraction ?? bucket.remainingFraction;
+      if (bucket.disabled || typeof remaining !== "number" || !Number.isFinite(remaining)) continue;
       const kind = kindOf(bucket);
       const prefix = kind === "five-hour" ? "5 h" : kind === "weekly" ? "7 dni" : kind === "daily" ? "1 dzień" : "Limit";
-      windows.push({ id: `summary:${groupIndex}:${bucket.bucketId ?? bucketIndex}`, kind, label: `${model} · ${prefix}`, model, usedPercent: percent(bucket.remainingFraction), resetsAt: bucket.resetTime ?? null });
+      windows.push({ id: `summary:${bucket.bucketId ?? `${groupIndex}:${bucketIndex}`}`, kind, label: `${model} · ${prefix}`, model, usedPercent: percent(remaining), resetsAt: bucket.remaining?.resetTime ?? bucket.resetTime ?? null });
     }
   }
   // Summary owns time windows. Only fall back when it omits Gemini entirely.
   if (!windows.some(w => w.model === "Gemini")) {
     const gemini = Object.entries(models.models ?? {}).flatMap(([id, model]) => {
-      const remaining = model.quotaInfo?.remainingFraction;
-      return /gemini/i.test(id) && typeof remaining === "number" && Number.isFinite(remaining)
-        ? [{ used: percent(remaining), reset: model.quotaInfo?.resetTime ?? null }] : [];
+      const remaining = model.quotaInfo?.remaining?.remainingFraction ?? model.quotaInfo?.remainingFraction;
+      return !model.quotaInfo?.disabled && /gemini/i.test(id) && typeof remaining === "number" && Number.isFinite(remaining)
+        ? [{ used: percent(remaining), reset: model.quotaInfo?.remaining?.resetTime ?? model.quotaInfo?.resetTime ?? null }] : [];
     });
     if (gemini.length) {
       // Equal values/reset times do NOT prove a shared quota bucket. This is an

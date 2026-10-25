@@ -10,7 +10,12 @@ const REFRESH_URL = "https://oauth2.googleapis.com/token";
 const CLIENT_ID = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
 // Google requires a client secret to exchange a refresh token. Never embed one
 // from the Antigravity client in a distributable plugin.
-const USER_AGENT = "Antigravity/1.2.11";
+// Cloud Code gates Gemini summary windows by client identity. The legacy CLI
+// identity returns only Claude/GPT even with HTTP 200. Compatibility identity
+// verified against both Google hosts; see README's request-identity reference.
+export function quotaUserAgent(platform: string = process.platform, arch: string = process.arch): string {
+  return `antigravity/hub/2.9.1 ${platform === "win32" ? "windows" : platform}/${arch === "x64" ? "amd64" : arch}`;
+}
 
 // Windows Credential Manager key used by the agy CLI to store its OAuth token.
 const WINDOWS_KEYRING_TARGET = "gemini:antigravity";
@@ -104,7 +109,7 @@ async function requestQuota(
       headers: {
         Authorization: `Bearer ${accessToken}`,
         "Content-Type": "application/json",
-        "User-Agent": USER_AGENT,
+        "User-Agent": quotaUserAgent(),
       },
       body: JSON.stringify({ project: "aicode-consumers" }),
     });
@@ -120,7 +125,7 @@ async function requestQuota(
     headers: {
       Authorization: `Bearer ${accessToken}`,
       "Content-Type": "application/json",
-      "User-Agent": USER_AGENT,
+      "User-Agent": quotaUserAgent(),
     },
     body: JSON.stringify({ project: "aicode-consumers" }),
   });
@@ -264,8 +269,11 @@ export async function readAntigravityUsage(options: {
     }
     if (!response.ok) return error(`Antigravity quota request failed (HTTP ${response.status}).`);
     const summary = quotaSummarySchema.parse(await response.json());
-    // This endpoint is required even when summary contains valid Claude/GPT data:
-    // a partial failure must not silently make Gemini disappear from the panel.
+    // Exact measured summary windows are authoritative. Do not replace them
+    // with model-level estimates or fail them because an unused fallback failed.
+    if (normalizeQuotaWindows(summary, {}).some(window => window.model === "Gemini")) {
+      return normalizeAntigravityUsage(summary, accountEmail(stored.id_token));
+    }
     const modelResponse = await requestQuota(accessToken, fetcher, options.modelsUrl, "fetchAvailableModels");
     if (!modelResponse.ok) return error(`Antigravity model quota request failed (HTTP ${modelResponse.status}).`);
     const models = availableModelsSchema.parse(await modelResponse.json());
