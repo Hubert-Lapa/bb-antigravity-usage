@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ProviderUsageResult } from "@get-bb/plugin-sdk/provider-bridge";
+import type { AntigravityUsageResult } from "./usage-host-contract.js";
+import { availableModelsSchema, normalizeQuotaWindows, quotaSummarySchema, type AvailableModels, type QuotaSummary } from "./quota-normalization.js";
 
 const DEFAULT_QUOTA_URL = "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary";
 const FALLBACK_QUOTA_URL = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary";
@@ -64,19 +65,9 @@ $v=[CredReader]::Read("${WINDOWS_KEYRING_TARGET}");if($v){Write-Output $v}else{e
   }
 }
 
-interface QuotaBucket {
-  remainingFraction?: number;
-  resetTime?: string;
-}
+export type { QuotaSummary } from "./quota-normalization.js";
 
-interface QuotaGroup {
-  displayName?: string;
-  buckets?: QuotaBucket[];
-}
-
-export interface QuotaSummary { groups?: QuotaGroup[] }
-
-function error(message: string): ProviderUsageResult {
+function error(message: string): AntigravityUsageResult {
   return { supported: true, usage: { status: "error", message, accountEmail: null, planLabel: null } };
 }
 
@@ -92,23 +83,8 @@ function accountEmail(idToken: string | undefined): string | null {
   }
 }
 
-export function normalizeAntigravityUsage(summary: QuotaSummary, email: string | null): ProviderUsageResult {
-  const windows = (summary.groups ?? []).flatMap((group) => {
-    const name = group.displayName ?? "";
-    const label = /gemini/iu.test(name)
-      ? "Weekly limit (Gemini)"
-      : /claude|gpt/iu.test(name)
-        ? "Weekly limit (Claude & GPT)"
-        : name ? `Weekly limit (${name})` : "Weekly limit";
-    return (group.buckets ?? []).map((bucket) => {
-      const remaining = Number.isFinite(bucket.remainingFraction) ? bucket.remainingFraction! : 1;
-      return {
-        label,
-        usedPercent: Math.max(0, Math.min(100, Math.round((1 - remaining) * 100))),
-        resetsAt: typeof bucket.resetTime === "string" ? bucket.resetTime : null,
-      };
-    });
-  });
+export function normalizeAntigravityUsage(summary: QuotaSummary, email: string | null, models: AvailableModels = {}): AntigravityUsageResult {
+  const windows = normalizeQuotaWindows(summary, models);
   if (windows.length === 0) return error("Antigravity returned no quota windows.");
   return { supported: true, usage: { status: "ok", accountEmail: email, planLabel: "Antigravity", windows } };
 }
@@ -117,8 +93,11 @@ async function requestQuota(
   accessToken: string,
   fetcher: typeof fetch,
   quotaUrl?: string,
+  method: "retrieveUserQuotaSummary" | "fetchAvailableModels" = "retrieveUserQuotaSummary",
 ): Promise<Response> {
-  const url = quotaUrl ?? process.env.ANTIGRAVITY_QUOTA_URL ?? DEFAULT_QUOTA_URL;
+  const defaultUrl = DEFAULT_QUOTA_URL.replace("retrieveUserQuotaSummary", method);
+  const fallbackUrl = FALLBACK_QUOTA_URL.replace("retrieveUserQuotaSummary", method);
+  const url = quotaUrl ?? (method === "retrieveUserQuotaSummary" ? process.env.ANTIGRAVITY_QUOTA_URL : process.env.ANTIGRAVITY_MODELS_URL) ?? defaultUrl;
   try {
     const res = await fetcher(url, {
       method: "POST",
@@ -129,14 +108,14 @@ async function requestQuota(
       },
       body: JSON.stringify({ project: "aicode-consumers" }),
     });
-    if (res.ok || res.status === 401 || res.status === 403 || url !== DEFAULT_QUOTA_URL) {
+    if (res.ok || res.status === 401 || res.status === 403 || url !== defaultUrl) {
       return res;
     }
   } catch (cause) {
-    if (url !== DEFAULT_QUOTA_URL) throw cause;
+    if (url !== defaultUrl) throw cause;
   }
 
-  return fetcher(FALLBACK_QUOTA_URL, {
+  return fetcher(fallbackUrl, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -211,7 +190,8 @@ export async function readAntigravityUsage(options: {
   fetcher?: typeof fetch;
   agyCli?: string;
   quotaUrl?: string;
-} = {}): Promise<ProviderUsageResult> {
+  modelsUrl?: string;
+} = {}): Promise<AntigravityUsageResult> {
   const tokenPath = options.tokenPath
     ?? process.env.ANTIGRAVITY_TOKEN_PATH
     ?? join(homedir(), ".gemini", "antigravity-cli", "antigravity-oauth-token");
@@ -275,14 +255,21 @@ export async function readAntigravityUsage(options: {
         } catch { /* ignore */ }
       }
       if (!refreshedToken) return { supported: true, usage: { status: "expired" } };
-      response = await requestQuota(refreshedToken, fetcher, options.quotaUrl);
+      accessToken = refreshedToken;
+      response = await requestQuota(accessToken, fetcher, options.quotaUrl);
     }
 
     if (response.status === 401 || response.status === 403) {
       return { supported: true, usage: { status: "expired" } };
     }
     if (!response.ok) return error(`Antigravity quota request failed (HTTP ${response.status}).`);
-    return normalizeAntigravityUsage(await response.json() as QuotaSummary, accountEmail(stored.id_token));
+    const summary = quotaSummarySchema.parse(await response.json());
+    // This endpoint is required even when summary contains valid Claude/GPT data:
+    // a partial failure must not silently make Gemini disappear from the panel.
+    const modelResponse = await requestQuota(accessToken, fetcher, options.modelsUrl, "fetchAvailableModels");
+    if (!modelResponse.ok) return error(`Antigravity model quota request failed (HTTP ${modelResponse.status}).`);
+    const models = availableModelsSchema.parse(await modelResponse.json());
+    return normalizeAntigravityUsage(summary, accountEmail(stored.id_token), models);
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : String(cause));
   }

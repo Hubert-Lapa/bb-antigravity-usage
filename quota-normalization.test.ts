@@ -1,0 +1,49 @@
+import { describe, expect, it } from "vitest";
+import { normalizeQuotaWindows, type QuotaSummary } from "./quota-normalization.js";
+import { hostUsageState } from "./usage-host-contract.js";
+
+const summary: QuotaSummary = { groups: [{ displayName: "Claude and GPT models", buckets: [
+  { bucketId: "3p-weekly", window: "weekly", remainingFraction: .7, resetTime: "2026-11-01T00:00:00Z" },
+  { bucketId: "3p-5h", window: "5h", remainingFraction: .9, resetTime: "2026-10-25T05:00:00Z" },
+] }] };
+describe("quota windows", () => {
+  it("preserves family, duration and stable bucket IDs through the host contract", () => {
+    const windows = normalizeQuotaWindows(summary, {});
+    const state = hostUsageState.parse({ status: "ok", accountEmail: null, planLabel: "Antigravity", windows });
+    expect(state.status).toBe("ok");
+    if (state.status !== "ok") throw Error();
+    expect(state.windows.map(w => [w.kind, w.label, w.model])).toEqual([
+      ["five-hour", "Claude & GPT · 5 h", "Claude & GPT"], ["weekly", "Claude & GPT · 7 dni", "Claude & GPT"],
+    ]);
+    expect(state.windows.map(w => w.id)).toEqual(["summary:0:3p-5h", "summary:0:3p-weekly"]);
+  });
+  it("adds model quota as explicitly custom minimum remaining, not an invented time window", () => {
+    const windows = normalizeQuotaWindows(summary, { models: {
+      "gemini-pro": { quotaInfo: { remainingFraction: .2, resetTime: "2026-10-25T05:00:00Z" } },
+      "gemini-flash": { quotaInfo: { remainingFraction: .9, resetTime: "2026-10-25T04:00:00Z" } },
+      "claude-opus": { quotaInfo: { remainingFraction: 0 } },
+      "gemini-unknown": { quotaInfo: {} },
+    } });
+    expect(windows).toHaveLength(3);
+    expect(windows[2]).toEqual({ id: "gemini:model-quota-minimum", kind: "custom", model: "Gemini", label: "Gemini · najmniejszy zapas modeli", usedPercent: 80, resetsAt: "2026-10-25T05:00:00Z" });
+  });
+  it("does not imply a common reset when equal worst model quotas reset at different times", () => {
+    const windows = normalizeQuotaWindows({}, { models: {
+      "gemini-a": { quotaInfo: { remainingFraction: .5, resetTime: "2026-10-25T04:00:00Z" } },
+      "gemini-b": { quotaInfo: { remainingFraction: .5, resetTime: "2026-10-26T04:00:00Z" } },
+    } });
+    expect(windows[0]!.resetsAt).toBeNull();
+  });
+  it("shows four exact windows if Google provides two Gemini summary buckets", () => {
+    const four = { groups: [...summary.groups!, { displayName: "Gemini", buckets: [
+      { window: "5h", remainingFraction: .5 }, { window: "weekly", remainingFraction: .2 },
+    ] }] };
+    const windows = normalizeQuotaWindows(four, { models: { "gemini-a": { quotaInfo: { remainingFraction: 0 } } } });
+    expect(windows).toHaveLength(4);
+    expect(windows.filter(w => w.model === "Gemini").map(w => w.kind)).toEqual(["five-hour", "weekly"]);
+  });
+  it("never converts absent measurements or unknown windows into zero-usage weekly quotas", () => {
+    const windows = normalizeQuotaWindows({ groups: [{ buckets: [{ remainingFraction: undefined }, { remainingFraction: .8, window: "unknown" }] }] }, {});
+    expect(windows).toHaveLength(1); expect(windows[0]!.kind).toBe("custom"); expect(windows[0]!.usedPercent).toBe(20);
+  });
+});

@@ -7,6 +7,9 @@ export const hostUsageState = z.discriminatedUnion("status", [
     accountEmail: z.string().nullable(),
     planLabel: z.string().nullable(),
     windows: z.array(z.object({
+      id: z.string().min(1),
+      kind: z.enum(["five-hour", "daily", "weekly", "custom"]),
+      model: z.string().nullable(),
       label: z.string(),
       usedPercent: z.number(),
       resetsAt: z.string().nullable(),
@@ -23,6 +26,8 @@ export const hostUsageState = z.discriminatedUnion("status", [
     planLabel: z.string().nullable(),
   }),
 ]);
+
+export type AntigravityUsageResult = { supported: true; usage: z.infer<typeof hostUsageState> };
 
 export const usageHostContract = defineRpcContract({
   "usage.readAntigravity": {

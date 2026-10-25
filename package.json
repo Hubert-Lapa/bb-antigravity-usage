@@ -3,8 +3,8 @@
   "version": "0.1.7",
   "type": "module",
   "engines": {
-    "bb": ">=0.43",
-    "bbPluginSdk": ">=0.4.87"
+    "bb": ">=0.47",
+    "bbPluginSdk": ">=0.6.79"
   },
   "bb": {
     "name": "Antigravity Usage",
@@ -16,17 +16,24 @@
     "host": "./host.ts",
     "skills": []
   },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "bb plugin build ."
+  },
   "dependencies": {
-    "zod": "^4.3.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@get-bb/plugin-sdk": "0.6.49",
+    "@get-bb/plugin-sdk": "0.6.79",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.0.0",
     "@types/react": "^19.3.0",
     "better-sqlite3": "^13.0.3",
+    "cron-parser": "^5.10.2",
     "hono": "^4.13.12",
     "react": "^19.3.0",
-    "typescript": "^5.7.0"
+    "typescript": "^5.7.0",
+    "vitest": "^5.0.5"
   }
 }
