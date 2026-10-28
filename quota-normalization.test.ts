@@ -7,6 +7,14 @@ const summary: QuotaSummary = { groups: [{ displayName: "Claude and GPT models",
   { bucketId: "3p-5h", window: "5h", remainingFraction: .9, resetTime: "2026-10-25T05:00:00Z" },
 ] }] };
 describe("quota windows", () => {
+  it("discovers Argon and future groups without collapsing their names or retaining removed buckets", () => {
+    const groups = ["Gemini Models", "Gemini 4 Argon", "Future Provider Model"].map((displayName, index) => ({ displayName, buckets: [{ bucketId: `quota-${index}`, window: "weekly", remainingFraction: index === 1 ? 1 : .6 }] }));
+    const windows = normalizeQuotaWindows({ groups }, {});
+    expect(windows.map(w => w.model)).toEqual(["Future Provider Model", "Gemini", "Gemini 4 Argon"]);
+    expect(windows.find(w => w.model === "Gemini 4 Argon")).toMatchObject({ id: "summary:quota-1", kind: "weekly", usedPercent: 0 });
+    expect(normalizeQuotaWindows({ groups: groups.slice(0, 1) }, {})).toHaveLength(1);
+    expect(normalizeQuotaWindows({ groups: [...groups].reverse() }, {}).map(w => w.id)).toEqual(windows.map(w => w.id));
+  });
   it("preserves family, duration and stable bucket IDs through the host contract", () => {
     const windows = normalizeQuotaWindows(summary, {});
     const state = hostUsageState.parse({ status: "ok", accountEmail: null, planLabel: "Antigravity", windows });

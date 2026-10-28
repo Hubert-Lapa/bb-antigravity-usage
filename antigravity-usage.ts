@@ -10,11 +10,11 @@ const REFRESH_URL = "https://oauth2.googleapis.com/token";
 const CLIENT_ID = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
 // Google requires a client secret to exchange a refresh token. Never embed one
 // from the Antigravity client in a distributable plugin.
-// Cloud Code gates Gemini summary windows by client identity. The legacy CLI
-// identity returns only Claude/GPT even with HTTP 200. Compatibility identity
-// verified against both Google hosts; see README's request-identity reference.
-export function quotaUserAgent(platform: string = process.platform, arch: string = process.arch): string {
-  return `antigravity/hub/2.9.1 ${platform === "win32" ? "windows" : platform}/${arch === "x64" ? "amd64" : arch}`;
+// Cloud Code gates quota groups by client identity. Reproduced from CLI 1.4.9:
+// the old Hub identity omits Argon, while this CLI identity returns all groups.
+// This is a compatibility identity, not a requirement to execute the CLI.
+export function quotaUserAgent(_platform: string = process.platform, _arch: string = process.arch): string {
+  return "antigravity/cli/1.4.9";
 }
 
 // Windows Credential Manager key used by the agy CLI to store its OAuth token.

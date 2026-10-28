@@ -22,7 +22,13 @@ export interface QuotaWindow {
   label: string; model: string | null; usedPercent: number; resetsAt: string | null;
 }
 function percent(remaining: number) { return Math.max(0, Math.min(100, Math.round((1 - remaining) * 100))); }
-function family(name: string) { return /gemini/i.test(name) ? "Gemini" : /claude|gpt/i.test(name) ? "Claude & GPT" : name.trim() || "Antigravity"; }
+function family(name: string) {
+  const label = name.trim();
+  // Shorten only known generic labels, never collapse a new provider group.
+  if (/^gemini(?: models)?$/i.test(label)) return "Gemini";
+  if (/^claude (?:and|&) gpt(?: models)?$/i.test(label)) return "Claude & GPT";
+  return label || "Antigravity";
+}
 function kindOf(bucket: z.infer<typeof quotaBucket>): QuotaWindow["kind"] {
   const cadence = bucket.window?.trim().toLowerCase();
   if (cadence) {
@@ -45,7 +51,7 @@ export function normalizeQuotaWindows(summary: QuotaSummary, models: AvailableMo
       if (bucket.disabled || typeof remaining !== "number" || !Number.isFinite(remaining)) continue;
       const kind = kindOf(bucket);
       const prefix = kind === "five-hour" ? "5 h" : kind === "weekly" ? "7 dni" : kind === "daily" ? "1 dzień" : "Limit";
-      windows.push({ id: `summary:${bucket.bucketId ?? `${groupIndex}:${bucketIndex}`}`, kind, label: `${model} · ${prefix}`, model, usedPercent: percent(remaining), resetsAt: bucket.remaining?.resetTime ?? bucket.resetTime ?? null });
+      windows.push({ id: `summary:${bucket.bucketId ?? `${groupIndex}:${bucketIndex}`}`, kind, label: kind === "custom" && bucket.displayName ? `${model} · ${bucket.displayName}` : `${model} · ${prefix}`, model, usedPercent: percent(remaining), resetsAt: bucket.remaining?.resetTime ?? bucket.resetTime ?? null });
     }
   }
   // Summary owns time windows. Only fall back when it omits Gemini entirely.

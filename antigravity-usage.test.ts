@@ -27,13 +27,13 @@ it("requests both authenticated endpoints and preserves model quotas", async () 
   expect(result.usage.status).toBe("ok");
   if (result.usage.status === "ok") expect(result.usage.windows.map(w => w.model)).toEqual(["Claude & GPT", "Gemini"]);
 });
-it("uses the Hub identity to receive all four real windows without model fallback", async () => {
+it("uses the CLI identity to receive measured windows without model fallback", async () => {
   const calls: string[] = [];
   const fetcher: typeof fetch = async (url, options) => {
     calls.push(String(url));
     if (!String(url).includes("retrieveUserQuotaSummary")) throw Error("Model fallback must not run for complete summary");
-    const isHub = (options!.headers as Record<string, string>)["User-Agent"]!.startsWith("antigravity/hub/2.9.1 ");
-    return Response.json(isHub ? { groups: [
+    const isCli = (options!.headers as Record<string, string>)["User-Agent"] === "antigravity/cli/1.4.9";
+    return Response.json(isCli ? { groups: [
       { displayName: "Gemini Models", buckets: [{ bucketId: "gemini-5h", window: "5h", remainingFraction: .9 }, { bucketId: "gemini-weekly", window: "weekly", remainingFraction: .8 }] },
       { displayName: "Claude and GPT models", buckets: [{ bucketId: "3p-5h", window: "5h", remainingFraction: .7 }, { bucketId: "3p-weekly", window: "weekly", remainingFraction: .6 }] },
     ] } : summary);
@@ -49,9 +49,9 @@ it("uses the Hub identity to receive all four real windows without model fallbac
   expect(calls).toHaveLength(1);
 });
 it("formats platform and architecture in the verified compatibility user agent", () => {
-  expect(quotaUserAgent("linux", "x64")).toBe("antigravity/hub/2.9.1 linux/amd64");
-  expect(quotaUserAgent("darwin", "arm64")).toBe("antigravity/hub/2.9.1 darwin/arm64");
-  expect(quotaUserAgent("win32", "x64")).toBe("antigravity/hub/2.9.1 windows/amd64");
+  expect(quotaUserAgent("linux", "x64")).toBe("antigravity/cli/1.4.9");
+  expect(quotaUserAgent("darwin", "arm64")).toBe("antigravity/cli/1.4.9");
+  expect(quotaUserAgent("win32", "x64")).toBe("antigravity/cli/1.4.9");
 });
 it("uses a refreshed access token for both endpoints", async () => {
   const path = await tokenFile();

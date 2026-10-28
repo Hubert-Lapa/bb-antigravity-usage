@@ -15,7 +15,7 @@ Windows Credential Manager and file-token handling from upstream are retained. T
 The plugin prefers `retrieveUserQuotaSummary` on `daily-cloudcode-pa.googleapis.com`, with a fallback to `cloudcode-pa.googleapis.com`. It calls `fetchAvailableModels` only when the summary omits measured Gemini quotas.
 
 - Summary buckets preserve their model family and actual window: five hours, seven days, daily, or unknown/custom. A five-hour bucket is no longer labelled weekly.
-- Gemini summary buckets are displayed separately with their actual windows. The local live check returns all four: Gemini 5 h / 7 days and Claude/GPT 5 h / 7 days.
+- All measured summary groups are exported dynamically. The live check returns five windows: Gemini 5 h / 7 days, Claude/GPT 5 h / 7 days, and Gemini 4 Argon weekly. Specific group names are preserved; future groups do not need a model allowlist. A bucket removed upstream disappears on the next successful read.
 - Both flat and nested `remaining` payloads and optional `quotaSummary` envelopes are supported. Disabled or unmeasured buckets do not become zero-usage quotas. Provider bucket IDs remain stable when group order changes.
 - If the summary omits Gemini, the plugin reads the Gemini models' `quotaInfo`. It reports a **custom model-quota overview**, labelled `Gemini · najmniejszy zapas modeli`, using the highest utilization (lowest remaining allowance) among the measured Gemini models. This is not a summed quota and does not imply that those models share one bucket.
 - The model overview does **not** claim a five-hour or seven-day duration: that endpoint does not identify those windows. A reset is shown only when all equally most-used models agree on it.
@@ -24,11 +24,9 @@ The plugin prefers `retrieveUserQuotaSummary` on `daily-cloudcode-pa.googleapis.
 
 ### Request identity
 
-Quota requests use `antigravity/hub/2.9.1 <platform>/<architecture>` (for example, `linux/amd64`). This compatibility identity is documented in [CodexBar's working Antigravity integration](https://github.com/steipete/CodexBar/blob/d6c651ca26c4cd8fb886b5036275a3623b49d450/docs/antigravity.md#when-the-antigravity-app-is-closed).
+Quota requests use `antigravity/cli/1.4.9`, a compatibility identity verified against the installed CLI's `/usage` request. A live A/B comparison using the same account, endpoint and body confirms that the older Hub identity returns Gemini and Claude/GPT but omits Gemini 4 Argon. Both the complete CLI header and its short form return all three groups.
 
-A live A/B check with the same account, URL and request body established that legacy `Antigravity/1.2.11` and CLI `Antigravity/1.4.7` identities receive only the Claude/GPT summary, while the Hub identity receives both Gemini and Claude/GPT groups. The result was reproduced on both Google hosts, with and without the project field. The missing Gemini summary was caused by the request identity, not by BB filtering the response. No exact date for Google's routing behavior change has been established.
-
-The original public plugin already iterated every returned group and bucket; it did not enforce a two-window limit. This fork fixes the request identity and preserves the four actual summary windows instead of substituting a model-level approximation. Model quotas remain an explicitly labelled fallback only.
+The collector calls Google's API directly; it does not run an agent prompt or scrape terminal output. Dynamic parsing handles added and removed groups in the current response structure, but changes to Google's schema, endpoint or client gating can still require an update. Argon is a distinct weekly bucket (`gemini-argon-wtu-weekly`) on the tested Pro account; no extra five-hour bucket is invented. Its full-allowance reset timestamp moves between reads, so consumers should avoid treating that timestamp as a fixed renewal date while the allowance is full.
 
 ## Privacy and credentials
 
